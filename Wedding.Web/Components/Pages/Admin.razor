@@ -8,10 +8,10 @@
 @inject IJSRuntime Browser
 
 <PageTitle>Panel weselny</PageTitle>
-<section class="container admin">
+<section class="admin" data-enhance-nav="false">
     <div class="page-heading">
         <h1>Panel weselny</h1>
-        <div class="inline"><a href="/login/change-password">Zmień hasło</a><a href="/logout">Wyloguj</a></div>
+        <div class="admin-account">@if (currentUser != "emergency") { <a href="/login/change-password">Zmień hasło</a> }<a class="button secondary" href="/logout">Wyloguj</a></div>
     </div>
     @if (message is not null) { <p class="success" role="status">@message</p> }
     @if (error is not null) { <p class="error" role="alert">@error</p> }
@@ -22,17 +22,19 @@
     else
     {
         <div class="admin-layout">
-            <nav class="tabs" aria-label="Moduły panelu">
-                <button class="@(section == "dashboard" ? "selected" : "")" @onclick='() => Open("dashboard")'>Podsumowanie</button>
-                @foreach (var entry in AdminSections.All)
+            <nav class="admin-nav" aria-label="Moduły panelu">
+                @foreach (var group in NavigationGroups)
                 {
-                    <button class="@(section == entry.Key ? "selected" : "")" @onclick="() => Open(entry.Key)">@entry.Label</button>
+                    <details class="admin-nav-group" open="@(group.Modules.Any(module => module.Key == section))">
+                        <summary>@group.Label</summary>
+                        @foreach (var module in group.Modules)
+                        {
+                            var active = module.Key == section;
+                            <a class="@(active ? "active" : null)" aria-current="@(active ? "page" : null)"
+                               href="@ModuleLink(module.Key)">@module.Label</a>
+                        }
+                    </details>
                 }
-                <button class="@(section == "room" ? "selected" : "")" @onclick='() => Open("room")'>Mapa sali</button>
-                <button class="@(section == "moderation" ? "selected" : "")" @onclick='() => Open("moderation")'>Moderacja</button>
-                <button class="@(section == "publication" ? "selected" : "")" @onclick='() => Open("publication")'>Publikacja</button>
-                <button class="@(section == "rsvpInbox" ? "selected" : "")" @onclick='() => Open("rsvpInbox")'>Odpowiedzi RSVP</button>
-                <button class="@(section == "accounts" ? "selected" : "")" @onclick='() => Open("accounts")'>Konta</button>
             </nav>
             <div class="card admin-content">
                 @if (section == "dashboard" || section == "planning.expenses")
@@ -44,6 +46,14 @@
                         <p>Zapłacono <strong>@Money(Rows("planning.expenses").Sum(r => Number(r["paidAmount"])))</strong></p>
                         <p>Do zapłaty <strong>@Money(Rows("planning.expenses").Sum(r => Number(r["amount"]) - Number(r["paidAmount"])))</strong></p>
                     </div>
+                    @if (section == "dashboard")
+                    {
+                        <div class="admin-shortcuts">
+                            <a href="/admin?module=planning.expenses"><strong>Budżet</strong><span>Przejrzyj wydatki i płatności</span></a>
+                            <a href="/admin?module=guests"><strong>Lista gości</strong><span>Dodawaj gości i zarządzaj potwierdzeniami</span></a>
+                            <a href="/admin?module=room"><strong>Mapa sali</strong><span>Rozstaw stoły i przypisz miejsca</span></a>
+                        </div>
+                    }
                     @if (section == "planning.expenses")
                     {
                         <div class="inline"><label>Planowany budżet (PLN) <input type="number" step="0.01" min="0" @bind="budgetTarget" /></label>
@@ -248,6 +258,20 @@
 
 @code {
     [SupplyParameterFromQuery(Name = "module")] public string? Module { get; set; }
+    private static readonly (string Label, (string Key, string Label)[] Modules)[] NavigationGroups =
+    [
+        ("Przegląd", [("dashboard", "Podsumowanie")]),
+        ("Goście i sala", [("guests", "Lista gości"), ("rsvpInbox", "Odpowiedzi RSVP"), ("tables", "Stoły"),
+            ("room", "Mapa sali"), ("roomElements", "Elementy sali")]),
+        ("Planowanie", [("planning.expenses", "Budżet"), ("planning.tasks", "Zadania"), ("planning.vendors", "Usługodawcy"),
+            ("planning.payments", "Płatności"), ("planning.documents", "Dokumenty"), ("planning.attachments", "Załączniki")]),
+        ("Strona wesela", [("wedding", "Wesele i lokalizacje"), ("schedule", "Harmonogram"), ("faqItems", "FAQ"),
+            ("qrInvites", "Zaproszenia QR"), ("gallery", "Opisy galerii"), ("moderation", "Moderacja"),
+            ("theme", "Motyw i dostęp"), ("publication", "Publikacja")]),
+        ("Ustawienia", [("accounts", "Konta")])
+    ];
+    private static string ModuleLink(string key) => key == "dashboard" ? "/admin" : "/admin?module=" + key;
+
     private Snapshot? snapshot;
     private string section = "dashboard";
     private JsonObject? edit;
@@ -280,8 +304,14 @@
             snapshot = await Store.Read(Database.Slug);
             budgetTarget = Number(snapshot.Data["planning"]?["budgetTarget"]);
         });
-        if (snapshot is not null && Module is not null && AdminSections.All.Any(s => s.Key == Module))
-            await Open(Module);
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (snapshot is null) return Task.CompletedTask;
+        var target = NavigationGroups.SelectMany(group => group.Modules).Any(entry => entry.Key == Module)
+            ? Module! : "dashboard";
+        return section == target && edit is not null ? Task.CompletedTask : Open(target);
     }
 
     private async Task Open(string key)
