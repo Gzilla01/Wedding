@@ -30,6 +30,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
     options.ExpireTimeSpan = TimeSpan.FromHours(12);
     options.SlidingExpiration = false;
+    options.Events.OnRedirectToLogin = context => RedirectForAuthentication(context, StatusCodes.Status401Unauthorized);
+    options.Events.OnRedirectToAccessDenied = context => RedirectForAuthentication(context, StatusCodes.Status403Forbidden);
 });
 builder.Services.AddAuthorizationBuilder().AddPolicy(AccountRoutes.AdminPolicy, policy =>
     policy.RequireRole("superadmin").RequireClaim(AccountRoutes.Pending, "false"));
@@ -67,3 +69,12 @@ app.MapGuestFiles();
 app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();
+static Task RedirectForAuthentication(Microsoft.AspNetCore.Authentication.RedirectContext<CookieAuthenticationOptions> context, int apiStatus)
+{
+    if (context.Request.Path.StartsWithSegments("/api"))
+        context.Response.StatusCode = apiStatus;
+    else
+        context.Response.Redirect(new Uri(context.RedirectUri).PathAndQuery);
+
+    return Task.CompletedTask;
+}
