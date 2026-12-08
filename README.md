@@ -1,59 +1,38 @@
-# Aleksandra i Pawel 2028
+# Nasze Wesele
 
-Prywatna aplikacja do organizacji jednego wesela: strona dla gosci, RSVP, wyszukiwarka stolika, upload zdjec, ksiega gosci, ankieta muzyczna i panel administracyjny.
+Aplikacja weselna w ASP.NET Core i Blazor Server na .NET 10. Projekt uruchomieniowy znajduje się w katalogu `Wedding.Web`. Lokalna wersja demonstracyjna zapisuje zmiany w pamięci na czas działania procesu. Wersja z Supabase używa istniejącego schematu, plików Storage i kont Auth.
 
-## Najwazniejsze adresy
+## Lokalnie
 
-- strona gosci: `/`
-- panel administracyjny: `/admin`
-- RSVP: `/rsvp`
-- zdjecia od gosci: `/upload`
-- galeria: `/gallery`
-- ksiega gosci: `/guestbook`
-- muzyka: `/music`
+Zainstaluj .NET 10 SDK. Na tym komputerze można też użyć `$env:LOCALAPPDATA\WeddingDotnet\dotnet.exe`.
 
-Stare ekrany sprzedazowe i multi-wedding zostaly usuniete z kodu aplikacji.
-
-## Uruchomienie lokalne
-
-```bash
-npm install
-npm run dev
+```powershell
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+$env:Wedding__Demo = 'true'
+$env:INTERNAL_TOOLS_PASSWORD = [guid]::NewGuid().ToString('N')
+dotnet run --project Wedding.Web --no-launch-profile --urls http://localhost:5080
 ```
 
-Lokalnie aplikacja startuje na `http://localhost:3000`.
+[Strona gości](http://localhost:5080) · [Panel](http://localhost:5080/admin) · [Kontrola działania](http://localhost:5080/api/ping)
+W trybie demonstracyjnym użyj loginu `admin` i lokalnego hasła ustawionego przed startem.
 
-## Zmienne produkcyjne
+## Środowisko testowe i Railway
 
-W Railway ustaw zmienne z `.env.example`. Dla obecnej produkcji najwazniejsze sa:
+Wyłącz `Wedding__Demo` i ustaw zmienne środowiskowe lub użyj `dotnet user-secrets --project Wedding.Web` do konfiguracji lokalnej.
 
-```bash
-NEXT_PUBLIC_SUPABASE_URL=https://ovmtavyxmwvbvsftzrmx.supabase.co
-NEXT_PUBLIC_WEDDING_SLUG=aleksandra-pawel-2028
-NEXT_PUBLIC_SITE_URL=https://www.aleksandrapawel-2028.pl
-SUPABASE_STORAGE_BUCKET=wedding-media
-INTERNAL_TOOLS_PASSWORD=...
-RESEND_API_KEY=...
-EMAIL_FROM=Aleksandra i Pawel <powiadomienia@twoja-domena.pl>
-EMAIL_REPLY_TO=gradit.consulting@gmail.com
-```
+| Zmienna | Zastosowanie |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Adres projektu i klucz do logowania Supabase Auth |
+| `SUPABASE_SERVICE_ROLE_KEY` | Operacje serwerowe na danych, kontach i Storage |
+| `NEXT_PUBLIC_WEDDING_SLUG`, `SUPABASE_STORAGE_BUCKET` | Domyślnie `aleksandra-pawel-2028` i `wedding-media` |
+| `NEXT_PUBLIC_SITE_URL` | Publiczny adres używany w zaproszeniach i kodach QR |
+| `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | Wysyłka zaproszeń |
+| `INTERNAL_TOOLS_PASSWORD` | Opcjonalne logowanie awaryjne jako `admin` |
+| `UPLOAD_MAX_FILES`, `UPLOAD_MAX_FILE_SIZE_MB` | Limity wysyłki, domyślnie 30 plików po 25 MB |
+| `PORT` | Port HTTP przekazany przez Railway, domyślny port kontenera to 8080 |
 
-Nie commituj prawdziwych kluczy Supabase ani hasla panelu. Klucz `service_role` trzymaj tylko w Railway/Supabase secrets.
+Na Railway uruchom wersję .NET na osobnej usłudze pod adresem testowym za pomocą `Dockerfile` w katalogu głównym. Ustaw kontrolę stanu na `/api/ping`. Blazor Server korzysta z WebSocketów i sesji przypisanej do procesu. Rozpocznij od jednej repliki.
 
-Do wysylki maili z linkiem do nowego konta ustaw w Railway `RESEND_API_KEY`, `EMAIL_FROM` oraz opcjonalnie `EMAIL_REPLY_TO`.
+Przetestuj logowanie istniejącym kontem, zapis budżetu i gości, RSVP, księgę gości, muzykę, przesyłanie i zatwierdzanie zdjęć oraz zaproszenie Resend w osobnym projekcie testowym. Przypisz domenę dopiero po weryfikacji. Przy przełączeniu użyj istniejącej produkcyjnej bazy i Storage. Migracje i seed w katalogu `supabase` służą do przygotowania osobnego środowiska. W razie wycofania skieruj domenę z powrotem do poprzedniego wdrożenia. Po przełączeniu może być wymagane ponowne logowanie.
 
-## Supabase
-
-SQL do bazy jest w `supabase/migrations/`. Produkcyjny seed jednego wesela jest w `supabase/seed-production.sql`.
-
-Potrzebny bucket Storage:
-
-- `wedding-media`
-
-Moze byc prywatny. Uploady przechodza przez API aplikacji.
-
-## Deployment
-
-Railway buduje projekt z GitHuba. Po kazdym `git push` Railway robi nowy deploy. Domena produkcyjna:
-
-[https://www.aleksandrapawel-2028.pl](https://www.aleksandrapawel-2028.pl)
+Kod wcześniejszej wersji Next.js jest na gałęzi `main` w commicie `fac691a`. Historyczne instrukcje i materiały w `docs` mogą opisywać to wdrożenie.

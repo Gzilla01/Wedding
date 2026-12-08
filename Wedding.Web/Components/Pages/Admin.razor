@@ -1,0 +1,569 @@
+@page "/admin"
+@attribute [Authorize(Policy = AccountRoutes.AdminPolicy)]
+@rendermode InteractiveServer
+@inject WeddingStore Store
+@inject Supabase Database
+@inject AdminAccounts Accounts
+@inject AuthenticationStateProvider Auth
+@inject IJSRuntime Browser
+
+<PageTitle>Panel weselny</PageTitle>
+<section class="container admin">
+    <div class="page-heading">
+        <h1>Panel weselny</h1>
+        <div class="inline"><a href="/login/change-password">Zmień hasło</a><a href="/logout">Wyloguj</a></div>
+    </div>
+    @if (message is not null) { <p class="success" role="status">@message</p> }
+    @if (error is not null) { <p class="error" role="alert">@error</p> }
+    @if (snapshot is null)
+    {
+        @if (error is null) { <p>Wczytywanie danych…</p> }
+    }
+    else
+    {
+        <div class="admin-layout">
+            <nav class="tabs" aria-label="Moduły panelu">
+                <button class="@(section == "dashboard" ? "selected" : "")" @onclick='() => Open("dashboard")'>Podsumowanie</button>
+                @foreach (var entry in AdminSections.All)
+                {
+                    <button class="@(section == entry.Key ? "selected" : "")" @onclick="() => Open(entry.Key)">@entry.Label</button>
+                }
+                <button class="@(section == "room" ? "selected" : "")" @onclick='() => Open("room")'>Mapa sali</button>
+                <button class="@(section == "moderation" ? "selected" : "")" @onclick='() => Open("moderation")'>Moderacja</button>
+                <button class="@(section == "publication" ? "selected" : "")" @onclick='() => Open("publication")'>Publikacja</button>
+                <button class="@(section == "rsvpInbox" ? "selected" : "")" @onclick='() => Open("rsvpInbox")'>Odpowiedzi RSVP</button>
+                <button class="@(section == "accounts" ? "selected" : "")" @onclick='() => Open("accounts")'>Konta</button>
+            </nav>
+            <div class="card admin-content">
+                @if (section == "dashboard" || section == "planning.expenses")
+                {
+                    <h2>@(section == "dashboard" ? "Podsumowanie" : "Planowanie · Budżet")</h2>
+                    <div class="metrics">
+                        <p>Goście <strong>@Rows("guests").Count()</strong></p>
+                        <p>Wydatki <strong>@Money(Rows("planning.expenses").Sum(r => Number(r["amount"])))</strong></p>
+                        <p>Zapłacono <strong>@Money(Rows("planning.expenses").Sum(r => Number(r["paidAmount"])))</strong></p>
+                        <p>Do zapłaty <strong>@Money(Rows("planning.expenses").Sum(r => Number(r["amount"]) - Number(r["paidAmount"])))</strong></p>
+                    </div>
+                    @if (section == "planning.expenses")
+                    {
+                        <div class="inline"><label>Planowany budżet (PLN) <input type="number" step="0.01" min="0" @bind="budgetTarget" /></label>
+                            <button disabled="@busy" @onclick="SaveBudget">Zapisz limit</button></div>
+                    }
+                }
+                @if (section == "accounts")
+                {
+                    <h2>Konta</h2>
+                    <form @onsubmit="CreateAccount" @onsubmit:preventDefault>
+                        <label>Imię <input @bind="accountName" required minlength="2" maxlength="80" /></label>
+                        <label>E-mail <input @bind="accountEmail" required type="email" /></label>
+                        <label>Hasło startowe <input @bind="accountPassword" type="password" minlength="8" required autocomplete="new-password" /></label>
+                        <button disabled="@busy">Utwórz konto i wyślij zaproszenie</button>
+                    </form>
+                    @foreach (var user in users)
+                    {
+                        var id = Guid.Parse(Supabase.Text(user["id"]));
+                        <div class="record">
+                            <div><strong>@(user["user_metadata"]?["name"] ?? user["email"])</strong><br />@user["email"]</div>
+                            <div class="inline">
+                                @if (user["user_metadata"]?["must_change_password"]?.GetValue<bool>() == true) { <span>Oczekuje na zmianę hasła</span> }
+                                @if (id.ToString() != currentUser)
+                                {
+                                    <button class="secondary" disabled="@busy" @onclick="() => UpdateAccount(id, false)">Ponów</button>
+                                    @if (accountToDelete == id)
+                                    {
+                                        <button class="danger" disabled="@busy" @onclick="() => UpdateAccount(id, true)">Potwierdź usunięcie</button>
+                                        <button class="secondary" @onclick="() => accountToDelete = null">Anuluj</button>
+                                    }
+                                    else { <button class="danger" @onclick="() => accountToDelete = id">Usuń</button> }
+                                }
+                            </div>
+                        </div>
+                    }
+                }
+                @if (section == "room")
+                {
+                    <h2>Mapa sali</h2>
+                    <p>Przeciągnij stół lub element. Możesz też wybrać go i kliknąć nowe miejsce na mapie.</p>
+                    <div class="inline">
+                        <label>Gość do przeniesienia <select @bind="guestToSeat"><option value="">Wybierz gościa</option>
+                            @foreach (var guest in Rows("guests")) { <option value="@guest["id"]">@Label(guest)</option> }
+                        </select></label>
+                        <label>Docelowy stolik <select @bind="tableToSeat"><option value="">Wybierz stolik</option>
+                            @foreach (var table in Rows("tables")) { <option value="@table["id"]">@Label(table)</option> }
+                        </select></label>
+                        <button disabled="@(busy || guestToSeat == "" || tableToSeat == "")" @onclick="SeatGuest">Przypisz</button>
+                    </div>
+                    <div class="room" @ref="roomMap" @ondragover:preventDefault @ondrop="DropOnMap" @onclick="MoveOnMap">
+                        @foreach (var item in MapItems)
+                        {
+                            var id = Supabase.Text(item.Row["id"]);
+                            <button type="button" class="@(item.Key == "tables" ? "room-table" : "room-object")"
+                                    style="@Position(item.Row)" draggable="true" @ondrop:stopPropagation="@(item.Key == "tables")" @ondrop="args => DropOnItem(item.Key, args)"
+                                    @ondragstart="() => SelectMap(item.Key, id)" @onclick:stopPropagation
+                                    @onclick="() => SelectMap(item.Key, id)">@(item.Row["name"] ?? item.Row["label"])</button>
+                        }
+                    </div>
+                    @if (roomSelection.HasValue) { <p role="status">Wybrano element. Kliknij nowe miejsce na mapie.</p> }
+                    <div class="inline"><a class="button secondary" href="/admin?module=tables">Edytuj stoły i współrzędne</a><a class="button secondary" href="/admin?module=roomElements">Edytuj elementy</a></div>
+                }
+                @if (section == "publication")
+                {
+                    <h2>Publikacja strony</h2>
+                    <p>@(published == true ? "Strona jest opublikowana." : "Strona jest ukryta.")</p>
+                    <label class="check"><input type="checkbox" @bind="publicationChoice" /> Opublikuj stronę gości</label>
+                    <button disabled="@(busy || published is null || published == publicationChoice)" @onclick="PublishWedding">Zapisz publikację</button>
+                    <p><a href="/">Otwórz stronę dla gości</a></p>
+                }
+                @if (section == "rsvpInbox")
+                {
+                    <h2>Odpowiedzi RSVP</h2>
+                    @if (replies.Count == 0) { <p>Brak odpowiedzi do wyświetlenia.</p> }
+                    @foreach (var reply in replies)
+                    {
+                        <div class="record">
+                            <strong>@reply["display_name"]</strong>
+                            <span>@((string?)reply["rsvp_status"] == "accepted" ? "Potwierdzenie" : "Odmowa")</span>
+                            <span>@reply["dietary_notes"] @reply["message_to_couple"]</span>
+                        </div>
+                    }
+                }
+                @if (section == "moderation")
+                {
+                    <h2>Moderacja</h2>
+                    @if (!moderation.Any()) { <p>Brak wpisów do moderacji.</p> }
+                    @foreach (var row in moderation)
+                    {
+                        <div class="record">
+                            <span>@(row.Item["file_name"] ?? row.Item["author_name"]) · @(row.Item["caption"] ?? row.Item["message"])</span>
+                            <div class="inline"><button disabled="@busy" @onclick="() => Moderate(row.Table, row.Item, true)">Zatwierdź</button>
+                                <button class="danger" disabled="@busy" @onclick="() => Moderate(row.Table, row.Item, false)">Ukryj</button></div>
+                        </div>
+                    }
+                }
+                @if (Editor is { } editor)
+                {
+                    @if (section != "planning.expenses") { <h2>@editor.Label</h2> }
+                    @if (!editor.Single)
+                    {
+                        <div class="inline">
+                            <button disabled="@busy" @onclick="Add">Dodaj</button>
+                            <label>Filtr <input @bind="filter" @bind:event="oninput" /></label>
+                            @if (section == "guests")
+                            {
+                                <a class="button secondary" href="/admin/export/guests.csv">Eksport CSV</a>
+                                <a class="button secondary" href="@("/admin/export/guests.csv?q=" + Uri.EscapeDataString(filter.Trim()))">Eksport widocznych</a>
+                                <a class="button secondary" href="/admin/export/guests.xlsx">Eksport Excel</a>
+                                <label>Import CSV lub Excel <InputFile OnChange="ImportGuests" accept=".csv,.xlsx" /></label>
+                            }
+                        </div>
+                    }
+                    @if (section == "guests" && selectedGuests.Count > 0)
+                    {
+                        <div class="inline">
+                            <span>Wybrano @selectedGuests.Count</span>
+                            <button disabled="@busy" @onclick='() => UpdateSelected("confirmed")'>Potwierdź wybranych</button>
+                            <button class="secondary" disabled="@busy" @onclick='() => UpdateSelected("declined")'>Oznacz odmowę</button>
+                            <button class="secondary" disabled="@busy" @onclick="() => selectedGuests.Clear()">Odznacz</button>
+                        </div>
+                    }
+                    @if (edit is not null)
+                    {
+                        <form class="editor" @onsubmit="SaveEdit" @onsubmit:preventDefault>
+                            @foreach (var field in editor.Fields)
+                            {
+                                <label class="@(field.Type == "checkbox" ? "check" : "")" @key="field.Key">
+                                    @if (field.Type == "checkbox")
+                                    {
+                                        <input type="checkbox" checked="@(edit[field.Key]?.GetValue<bool>() == true)" @onchange="e => SetField(field, e.Value)" /> @field.Label
+                                    }
+                                    else
+                                    {
+                                        @field.Label
+                                        @if (field.Type == "select" || field.Type == "tables" || field.Type.StartsWith("planning.", StringComparison.Ordinal))
+                                        {
+                                            <select value="@Supabase.Text(edit[field.Key])" @onchange="e => SetField(field, e.Value)">
+                                                @if (field.Options is not null)
+                                                {
+                                                    @foreach (var option in field.Options) { <option value="@option">@Option(option)</option> }
+                                                }
+                                                else
+                                                {
+                                                    <option value="">Wybierz</option>
+                                                    @foreach (var option in Rows(field.Type)) { <option value="@option["id"]">@Label(option)</option> }
+                                                }
+                                            </select>
+                                        }
+                                        else if (field.Type == "textarea")
+                                        {
+                                            <textarea value="@Supabase.Text(edit[field.Key])" @onchange="e => SetField(field, e.Value)"></textarea>
+                                        }
+                                        else
+                                        {
+                                            <input type="@(field.Type == "integer" ? "number" : field.Type)" step="@(field.Type == "number" ? "0.01" : "1")"
+                                                   value="@Supabase.Text(edit[field.Key])" @onchange="e => SetField(field, e.Value)" />
+                                        }
+                                    }
+                                </label>
+                            }
+                            <div class="inline"><button disabled="@busy">Zapisz</button>
+                                @if (!editor.Single) { <button class="secondary" type="button" @onclick="() => edit = null">Anuluj</button> }
+                            </div>
+                        </form>
+                    }
+                    @if (!editor.Single)
+                    {
+                        @foreach (var row in Rows(section).Where(r => string.IsNullOrWhiteSpace(filter) || r.ToJsonString().Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)))
+                        {
+                            var id = Supabase.Text(row["id"]);
+                            <div class="record" @key="row">
+                                <div>
+                                    @if (section == "guests")
+                                    {
+                                        <label class="check"><input type="checkbox" checked="@selectedGuests.Contains(id)"
+                                            @onchange="args => SelectGuest(id, args.Value)" /> @Label(row)</label>
+                                    }
+                                    else { <strong>@Label(row)</strong> }
+                                    @if (row["status"] is not null) { <span class="tag">@Option(Supabase.Text(row["status"]))</span> }
+                                    @if (section == "planning.expenses") { <p>@Money(Number(row["amount"])) · zapłacono @Money(Number(row["paidAmount"]))</p> }
+                                    @if (section == "qrInvites" && row["active"]?.GetValue<bool>() == true)
+                                    { <a href="@("/admin/qr/" + Uri.EscapeDataString(id))">QR PNG</a> <a href="@("/admin/qr/" + Uri.EscapeDataString(id) + "?format=svg")">QR SVG</a> }
+                                </div>
+                                <div class="inline">
+                                    <button class="secondary" disabled="@busy" @onclick="() => Begin(row)">Edytuj</button>
+                                    @if (deleteId == id)
+                                    {
+                                        <button class="danger" disabled="@busy" @onclick="() => Delete(id)">Potwierdź</button>
+                                        <button class="secondary" @onclick="() => deleteId = null">Anuluj</button>
+                                    }
+                                    else { <button class="danger" @onclick="() => deleteId = id">Usuń</button> }
+                                </div>
+                            </div>
+                        }
+                    }
+                }
+            </div>
+        </div>
+    }
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "module")] public string? Module { get; set; }
+    private Snapshot? snapshot;
+    private string section = "dashboard";
+    private JsonObject? edit;
+    private string? deleteId;
+    private string? error;
+    private string? message;
+    private string filter = "";
+    private bool busy;
+    private decimal budgetTarget;
+    private bool? published;
+    private bool publicationChoice;
+    private string accountName = "", accountEmail = "", accountPassword = "", currentUser = "";
+    private Guid? accountToDelete;
+    private IReadOnlyList<JsonObject> users = [];
+    private List<(string Table, JsonObject Item)> moderation = [];
+    private List<JsonObject> replies = [];
+    private readonly HashSet<string> selectedGuests = [];
+    private (string Key, string Id)? roomSelection;
+    private ElementReference roomMap;
+    private string guestToSeat = "", tableToSeat = "";
+    private EditorSection? Editor => AdminSections.All.SingleOrDefault(x => x.Key == section);
+    private IEnumerable<(string Key, JsonObject Row)> MapItems =>
+        Rows("roomElements").Select(row => ("roomElements", row)).Concat(Rows("tables").Select(row => ("tables", row)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Run(async () =>
+        {
+            currentUser = (await Auth.GetAuthenticationStateAsync()).User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "";
+            snapshot = await Store.Read(Database.Slug);
+            budgetTarget = Number(snapshot.Data["planning"]?["budgetTarget"]);
+        });
+        if (snapshot is not null && Module is not null && AdminSections.All.Any(s => s.Key == Module))
+            await Open(Module);
+    }
+
+    private async Task Open(string key)
+    {
+        if (busy) return;
+        section = key;
+        message = error = deleteId = null;
+        filter = "";
+        selectedGuests.Clear();
+        edit = Editor?.Single == true ? ObjectAt(snapshot!.Data, key).DeepClone().AsObject() : null;
+        if (key == "accounts") await Run(async () => users = await Accounts.List());
+        if (key == "moderation") await Run(LoadModeration);
+        if (key == "rsvpInbox") await Run(LoadReplies);
+        if (key == "publication") await Run(async () =>
+        {
+            published = Store.Demo || (await Database.GetWedding(Database.Slug))["is_published"]?.GetValue<bool>() == true;
+            publicationChoice = published.Value;
+        });
+    }
+
+    private static JsonObject ObjectAt(JsonObject root, string key) => root[key] as JsonObject ?? [];
+    private static JsonObject Parent(JsonObject root, string key)
+    {
+        if (!key.Contains('.')) return root;
+        var name = key.Split('.')[0];
+        if (root[name] is not JsonObject) root[name] = new JsonObject();
+        return root[name]!.AsObject();
+    }
+    private static string ChildKey(string key) => key.Split('.').Last();
+    private IEnumerable<JsonObject> Rows(string key) => Supabase.Rows(
+        key.Contains('.') ? snapshot?.Data[key.Split('.')[0]]?[ChildKey(key)] : snapshot?.Data[key]);
+
+    private void Add()
+    {
+        edit = new JsonObject { ["id"] = Guid.NewGuid().ToString("N") };
+        foreach (var field in Editor!.Fields)
+        {
+            edit[field.Key] = field.Type switch {
+                "checkbox" => JsonValue.Create(field.Key == "active"),
+                "number" or "integer" => JsonValue.Create(field.Key is "x" or "y" ? 50 : field.Key == "capacity" ? 8 : 0),
+                _ => JsonValue.Create(field.Options?.FirstOrDefault() ?? "")
+            };
+        }
+        if (section == "guests") edit["token"] = Guid.NewGuid().ToString("N");
+        if (section == "tables") edit["number"] = Rows("tables").Select(r => Number(r["number"])).DefaultIfEmpty().Max() + 1;
+    }
+
+    private void Begin(JsonObject row)
+    {
+        edit = row.DeepClone().AsObject();
+        if (section == "guests" && edit["firstName"] is null && edit["name"] is not null)
+            edit["firstName"] = Supabase.Text(edit["name"]);
+    }
+    private void SetField(Field field, object? value)
+    {
+        var text = value?.ToString() ?? "";
+        edit![field.Key] = field.Type switch {
+            "checkbox" => JsonValue.Create(value is true),
+            "number" or "integer" => JsonValue.Create(ParseNumber(text)),
+            _ => JsonValue.Create(text)
+        };
+    }
+
+    private Task SaveBudget() => Commit(data =>
+    {
+        if (budgetTarget < 0) throw new WeddingException("Limit budżetu musi być dodatni lub zerowy.");
+        Parent(data, "planning.budgetTarget")["budgetTarget"] = budgetTarget;
+    });
+
+    private async Task SaveEdit()
+    {
+        var editor = Editor!;
+        var draft = (JsonObject)edit!.DeepClone();
+        if (editor.Key == "guests")
+        {
+            if (string.IsNullOrWhiteSpace(Supabase.Text(draft["firstName"]) + Supabase.Text(draft["lastName"])))
+            { error = "Podaj imię lub nazwisko."; return; }
+            draft.Remove("name");
+        }
+        if (editor.Key == "theme" && Supabase.Text(draft["accessMode"]) == "code" &&
+            string.IsNullOrWhiteSpace(Supabase.Text(draft["weddingCode"])))
+        { error = "Podaj kod wesela."; return; }
+        if (editor.Key == "planning.expenses" && (Number(draft["amount"]) < 0 || Number(draft["paidAmount"]) < 0))
+        { error = "Kwoty wydatku muszą być dodatnie lub zerowe."; return; }
+
+        if (await Commit(data =>
+        {
+            if (editor.Single) { data[editor.Key] = draft; return; }
+            var list = ArrayAt(data, editor.Key);
+            var index = IndexOf(list, Supabase.Text(draft["id"]));
+            if (index < 0) list.Add(draft); else list[index] = draft;
+        }) && !editor.Single) edit = null;
+    }
+
+    private async Task Delete(string id)
+    {
+        if (await Commit(data =>
+        {
+            var list = ArrayAt(data, section);
+            var index = IndexOf(list, id);
+            if (index >= 0) list.RemoveAt(index);
+            if (section == "tables")
+                foreach (var guest in Supabase.Rows(data["guests"]).Where(g => Supabase.Text(g["tableId"]) == id))
+                    guest["tableId"] = "";
+        })) { deleteId = null; edit = null; }
+    }
+
+    private static JsonArray ArrayAt(JsonObject data, string key)
+    {
+        var parent = Parent(data, key);
+        var child = ChildKey(key);
+        if (parent[child] is not JsonArray) parent[child] = new JsonArray();
+        return parent[child]!.AsArray();
+    }
+    private static int IndexOf(JsonArray list, string id)
+    {
+        for (var index = 0; index < list.Count; index++)
+            if (Supabase.Text(list[index]?["id"]) == id) return index;
+        return -1;
+    }
+    private Task<bool> Commit(Action<JsonObject> change) => Run(async () =>
+    {
+        var next = snapshot! with { Data = snapshot.Data.DeepClone().AsObject() };
+        change(next.Data);
+        snapshot = next with { Version = await Store.Save(next) };
+        message = "Zapisano zmiany.";
+    });
+    private async Task<bool> Run(Func<Task> action)
+    {
+        if (busy) return false;
+        busy = true;
+        message = error = null;
+        try { await action(); return true; }
+        catch (WeddingException problem) { error = problem.Message; return false; }
+        catch (HttpRequestException) { error = "Błąd połączenia z usługą zewnętrzną."; return false; }
+        finally { busy = false; }
+    }
+
+    private async Task CreateAccount()
+    {
+        await Run(async () =>
+        {
+            message = await Accounts.Create(accountName, accountEmail, accountPassword);
+            accountName = accountEmail = accountPassword = "";
+            users = await Accounts.List();
+        });
+    }
+    private async Task UpdateAccount(Guid id, bool remove)
+    {
+        await Run(async () =>
+        {
+            if (remove) { await Accounts.Delete(id, currentUser); message = "Usunięto konto."; }
+            else message = await Accounts.Resend(id, currentUser);
+            accountToDelete = null;
+            users = await Accounts.List();
+        });
+    }
+    private void SelectGuest(string id, object? value)
+    {
+        if (value is true) selectedGuests.Add(id); else selectedGuests.Remove(id);
+    }
+    private async Task UpdateSelected(string status)
+    {
+        if (await Commit(data =>
+        {
+            foreach (var guest in Supabase.Rows(data["guests"]).Where(g => selectedGuests.Contains(Supabase.Text(g["id"]))))
+                guest["status"] = status;
+        })) selectedGuests.Clear();
+    }
+    private async Task PublishWedding()
+    {
+        await Run(async () =>
+        {
+            if (Store.Demo) throw new WeddingException("Publikacja wymaga połączenia z Supabase.");
+            var choice = publicationChoice;
+            await Database.Send(HttpMethod.Patch, "rest/v1/weddings?id=" + Supabase.Eq(snapshot!.WeddingId), new
+            {
+                is_published = choice, updated_at = DateTimeOffset.UtcNow
+            });
+            published = choice;
+            message = "Zapisano publikację.";
+        });
+    }
+    private async Task LoadReplies()
+    {
+        replies = [];
+        if (Store.Demo) return;
+        var id = Supabase.Eq(snapshot!.WeddingId);
+        for (var offset = 0; ; offset += 100)
+        {
+            var batch = Supabase.Rows(await Database.Send(HttpMethod.Get,
+                $"rest/v1/guests?select=display_name,rsvp_status,dietary_notes,message_to_couple&wedding_id={id}&rsvp_status=in.(accepted,declined)&order=updated_at.desc,id.asc&limit=100&offset={offset}")).ToList();
+            replies.AddRange(batch);
+            if (batch.Count < 100) break;
+        }
+    }
+    private async Task LoadModeration()
+    {
+        moderation = [];
+        if (Store.Demo) return;
+        foreach (var table in new[] { "guestbook_entries", "wedding_media_uploads" })
+        {
+            var rows = Supabase.Rows(await Database.Send(HttpMethod.Get,
+                $"rest/v1/{table}?wedding_id={Supabase.Eq(snapshot!.WeddingId)}&order=created_at.desc&limit=100"));
+            moderation.AddRange(rows.Select(row => (table, row)));
+        }
+    }
+    private async Task Moderate(string table, JsonObject row, bool approve)
+    {
+        await Run(async () =>
+        {
+            object body = table == "guestbook_entries" ? new { is_approved = approve } : new { status = approve ? "approved" : "rejected" };
+            await Database.Send(HttpMethod.Patch,
+                $"rest/v1/{table}?id={Supabase.Eq(Supabase.Text(row["id"]))}&wedding_id={Supabase.Eq(snapshot!.WeddingId)}", body);
+            await LoadModeration();
+            message = "Zapisano status wpisu.";
+        });
+    }
+    private void SelectMap(string key, string id) => roomSelection = (key, id);
+    private Task DropOnMap(DragEventArgs args) => Move(args.ClientX, args.ClientY);
+    private Task MoveOnMap(MouseEventArgs args) => Move(args.ClientX, args.ClientY);
+    private Task DropOnItem(string key, DragEventArgs args) =>
+        key == "tables" ? Move(args.ClientX, args.ClientY) : Task.CompletedTask;
+    private async Task SeatGuest()
+    {
+        if (await Commit(data =>
+        {
+            var guest = Supabase.Rows(data["guests"]).Single(row => Supabase.Text(row["id"]) == guestToSeat);
+            var table = Supabase.Rows(data["tables"]).Single(row => Supabase.Text(row["id"]) == tableToSeat);
+            var capacity = (int)Math.Clamp(Number(table["capacity"]), 1, 200);
+            var seats = Supabase.Rows(data["guests"]).Where(row => Supabase.Text(row["tableId"]) == tableToSeat
+                && Supabase.Text(row["id"]) != guestToSeat).Select(row => Number(row["seat"])).ToHashSet();
+            var free = Enumerable.Range(1, capacity).FirstOrDefault(seat => !seats.Contains(seat));
+            if (free == 0) throw new WeddingException("Brak wolnych miejsc przy wybranym stole.");
+            guest["tableId"] = tableToSeat;
+            guest["seat"] = free;
+        })) guestToSeat = "";
+    }
+    private async Task Move(double x, double y)
+    {
+        if (roomSelection is not { } target) return;
+        roomSelection = null;
+        var point = await Browser.InvokeAsync<double[]>("weddingRoomPosition", roomMap, x, y);
+        await Commit(data =>
+        {
+            var list = ArrayAt(data, target.Key);
+            var index = IndexOf(list, target.Id);
+            if (index < 0) return;
+            list[index]!["x"] = Math.Clamp(Math.Round(point[0]), 0, 100);
+            list[index]!["y"] = Math.Clamp(Math.Round(point[1]), 0, 100);
+        });
+    }
+    private async Task ImportGuests(InputFileChangeEventArgs args)
+    {
+        IReadOnlyList<JsonObject> guests;
+        try
+        {
+            await using var stream = args.File.OpenReadStream(8 * 1024 * 1024);
+            guests = await GuestFiles.Import(stream, args.File.Name);
+        }
+        catch (Exception problem) when (problem is WeddingException or IOException or InvalidDataException or Microsoft.VisualBasic.FileIO.MalformedLineException or DocumentFormat.OpenXml.Packaging.OpenXmlPackageException)
+        { error = "Nie udało się odczytać listy gości. Sprawdź nagłówki i format pliku."; return; }
+        await Commit(data =>
+        {
+            var rows = ArrayAt(data, "guests");
+            var names = Supabase.Rows(rows).Select(GuestFiles.NameKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var guest in guests)
+                if (names.Add(GuestFiles.NameKey(guest))) rows.Add(guest);
+        });
+    }
+    private static string Position(JsonObject row) => FormattableString.Invariant($"left:{Math.Clamp(Number(row["x"]), 0, 100)}%;top:{Math.Clamp(Number(row["y"]), 0, 100)}%");
+    private static decimal Number(JsonNode? value) => ParseNumber(Supabase.Text(value));
+    private static decimal ParseNumber(string value) => decimal.TryParse(value, System.Globalization.NumberStyles.Float,
+        System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : 0;
+    private static string Money(decimal value) => value.ToString("C", System.Globalization.CultureInfo.GetCultureInfo("pl-PL"));
+    private static string Label(JsonObject row) => (row["label"] ?? row["title"] ?? row["name"] ?? row["question"])?.ToString()
+        ?? $"{row["firstName"]} {row["lastName"]}".Trim();
+    private static string Option(string key) => key switch
+    {
+        "planned" => "Planowane", "confirmed" => "Potwierdzone", "invited" => "Zaproszony", "declined" => "Odmowa",
+        "paid" => "Opłacone", "deposit-paid" => "Zaliczka opłacona", "overdue" => "Po terminie", "pending" => "Oczekuje",
+        "approved" => "Zatwierdzone", "rejected" => "Odrzucone", "public" => "Publiczny", "code" => "Kod zaproszenia",
+        "round" => "Okrągły", "rect" => "Prostokątny", "oval" => "Owalny", "head" => "Prezydialny", _ => key
+    };
+}

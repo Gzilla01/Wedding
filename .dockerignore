@@ -1,0 +1,6 @@
+*
+!Wedding.Web/
+!Wedding.Web/**
+Wedding.Web/bin/
+Wedding.Web/obj/
+!Dockerfile

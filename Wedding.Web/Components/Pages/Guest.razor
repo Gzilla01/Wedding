@@ -1,0 +1,265 @@
+@page "/"
+@page "/rsvp"
+@page "/music"
+@page "/guestbook"
+@page "/upload"
+@page "/gallery"
+@page "/slideshow"
+@inject GuestActions GuestService
+@inject Supabase Database
+@inject NavigationManager Navigation
+
+<PageTitle>@Title | Aleksandra i Paweł</PageTitle>
+@if (snapshot is null)
+{
+    <section class="container narrow"><h1>@Title</h1><p role="status">@status</p></section>
+}
+else if (!allowed)
+{
+    <section class="hero">
+        <div class="hero-panel">
+            <h1>@Title</h1>
+            <form method="post" action="/guest/access">
+                <AntiforgeryToken />
+                <input type="hidden" name="next" value="@Section" />
+                <label>Kod z zaproszenia <input name="code" autocomplete="one-time-code" required /></label>
+                @if (Access is not null) { <p class="error" role="alert">Nie udało się otworzyć strony. Sprawdź kod wesela.</p> }
+                <button>Wejdź na stronę</button>
+            </form>
+        </div>
+    </section>
+}
+else if (Section == "")
+{
+    <section class="@HeroClass" style="@ThemeStyle">
+        <div class="hero-panel">
+            <p>@FormattedDate</p>
+            @if (DaysUntil > 0) { <p>Do wesela pozostało @DaysUntil dni.</p> }
+            <h1>@Title</h1>
+            <p>@Wedding("welcomeText")</p>
+            <a class="button" href="/rsvp">Potwierdź obecność</a>
+        </div>
+    </section>
+    <div class="container" style="@ThemeStyle">
+        <div class="quick-links">
+            <a href="#harmonogram">Harmonogram</a><a href="#miejsce">Moje miejsce</a><a href="/upload">Dodaj zdjęcia</a><a href="/music">Muzyka</a><a href="/guestbook">Księga gości</a><a href="#faq">FAQ</a>
+        </div>
+        @if (WeddingToday)
+        {
+            var ordered = Supabase.Rows(snapshot.Data["schedule"]).OrderBy(item => Supabase.Text(item["time"])).ToList();
+            var now = WarsawNow.ToString("HH:mm");
+            var current = ordered.LastOrDefault(item => string.CompareOrdinal(Supabase.Text(item["time"]), now) <= 0);
+            var next = ordered.FirstOrDefault(item => string.CompareOrdinal(Supabase.Text(item["time"]), now) > 0);
+            <section class="card"><h2>Dzień wesela</h2>
+                @if (current is not null) { <p>Teraz · @current["title"]</p> }
+                @if (next is not null) { <p>Następnie · @next["time"] @next["title"]</p> }
+            </section>
+        }
+        <section class="card" id="lokalizacje">
+            <h2>Ceremonia i przyjęcie</h2>
+            <p>@Wedding("ceremonyTime") @Wedding("ceremonyAddress")</p><p>@Wedding("venueAddress")</p>
+            <p>@Wedding("transportInfo")</p>
+            @foreach (var key in new[] { "ceremonyAddress", "venueAddress" })
+            {
+                var address = Wedding(key);
+                if (address != "") { <p><a href="@("https://www.google.com/maps/search/?api=1&query=" + Uri.EscapeDataString(address))">@address — mapa</a></p> }
+            }
+        </section>
+        <section class="card" id="harmonogram"><h2>Plan dnia</h2>
+            @foreach (var item in Supabase.Rows(snapshot.Data["schedule"]))
+            {
+                <p><strong>@item["time"]</strong> @item["title"] · @item["place"]</p>
+            }
+        </section>
+        <section class="card" id="miejsce"><h2>Znajdź swój stolik</h2>
+            <form method="get" action="/#miejsce">
+                <label>Imię, nazwisko lub stolik <input name="q" value="@Query" minlength="2" required /></label>
+                <button>Szukaj</button>
+            </form>
+            @if (Query?.Trim().Length >= 2)
+            {
+                @foreach (var guest in MatchingGuests())
+                {
+                    var table = Supabase.Rows(snapshot.Data["tables"]).FirstOrDefault(t => Supabase.Text(t["id"]) == Supabase.Text(guest["tableId"]));
+                    <details class="guest-place"><summary><strong>@Name(guest)</strong> · @(table?["name"]?.ToString() ?? "Bez stolika") · miejsce @guest["seat"]</summary>
+                        @if (guest["accommodation"] is not null && Supabase.Text(guest["accommodation"]) != "")
+                        { <p>Nocleg · @guest["accommodation"]</p> }
+                        @if (table is not null)
+                        {
+                            var tableId = Supabase.Text(table["id"]);
+                            var assigned = Supabase.Rows(snapshot.Data["guests"]).Where(g => Supabase.Text(g["tableId"]) == tableId);
+                            <p>Przy stoliku · @string.Join(", ", assigned.Select(Name))</p>
+                        }
+                    </details>
+                }
+            }
+            @if (snapshot.Data["theme"]?["showWholeRoomToGuests"]?.GetValue<bool>() != false)
+            {
+                <div class="room" aria-label="Mapa stołów">
+                    @foreach (var item in Supabase.Rows(snapshot.Data["roomElements"]))
+                    {
+                        <span class="room-object" style="@Position(item)">@item["label"]</span>
+                    }
+                    @foreach (var table in Supabase.Rows(snapshot.Data["tables"]))
+                    {
+                        <span class="room-table" style="@Position(table)">@table["number"]</span>
+                    }
+                </div>
+            }
+        </section>
+        <section class="card" id="faq"><h2>Najczęstsze pytania</h2>
+            @foreach (var item in Supabase.Rows(snapshot.Data["faqItems"]).Where(item => item["active"]?.GetValue<bool>() == true))
+            {
+                <details><summary>@item["question"]</summary><p>@item["answer"]</p></details>
+            }
+            @if (Wedding("contactPhone") is { Length: > 0 } phone) { <p>Kontakt <a href="@("tel:" + phone)">@phone</a></p> }
+        </section>
+    </div>
+}
+else
+{
+    <section class="container narrow">
+        <h1>@Title</h1>
+        @if (Saved) { <p class="success" role="status">Dziękujemy. Odpowiedź została zapisana.</p> }
+        @if (Error is not null) { <p class="error" role="alert">@Error</p> }
+        @if (status is not null) { <p class="error" role="alert">@status</p> }
+        @if (Section is "rsvp" or "upload" or "guestbook" or "music")
+        {
+            @if (Section == "rsvp" && snapshot.Data["theme"]?["publicRsvp"]?.GetValue<bool>() == false)
+            {
+                <p>Potwierdzanie obecności jest zamknięte.</p>
+            }
+            else
+            {
+                <form class="card" method="post" action="@("/guest/" + Section)" enctype="@(Section == "upload" ? "multipart/form-data" : "application/x-www-form-urlencoded")">
+                    <AntiforgeryToken />
+                    @if (Section is "rsvp" or "guestbook")
+                    {
+                        <label>Imię i nazwisko <input name="name" required minlength="2" maxlength="@(Section == "rsvp" ? 120 : 100)" /></label>
+                    }
+                    @if (Section == "rsvp")
+                    {
+                        <label>Czy będziesz z nami? <select name="attending" required><option value="yes">Tak</option><option value="no">Nie</option></select></label>
+                        <label>Osoba towarzysząca <input name="companion" maxlength="120" /></label>
+                        <label>Dieta <input name="diet" maxlength="240" /></label>
+                        <label>Alergie <input name="allergies" maxlength="240" /></label>
+                        <label class="check"><input type="checkbox" name="accommodation" /> Potrzebuję noclegu</label>
+                        <label class="check"><input type="checkbox" name="transport" /> Potrzebuję transportu</label>
+                    }
+                    @if (Section is "rsvp" or "guestbook")
+                    {
+                        <label>Wiadomość <textarea name="message" maxlength="@(Section == "rsvp" ? 800 : 2000)" required="@(Section == "guestbook")"></textarea></label>
+                    }
+                    @if (Section == "music")
+                    {
+                        <label>Utwór i wykonawca <input name="song" minlength="2" maxlength="180" required /></label>
+                    }
+                    @if (Section == "upload")
+                    {
+                        <label>Podpis <input name="author" maxlength="80" /></label>
+                        <label>Opis <input name="caption" maxlength="240" /></label>
+                        <label>Zdjęcia lub filmy <input name="files" type="file" accept="image/*,video/mp4,video/quicktime" multiple required /></label>
+                    }
+                    <button type="submit">@(Section == "music" ? "Dodaj utwór lub oddaj głos" : "Wyślij")</button>
+                </form>
+            }
+        }
+        @if (Section == "music")
+        {
+            <ol>
+                @foreach (var song in items)
+                {
+                    <li><form method="post" action="/guest/music" class="inline"><AntiforgeryToken />
+                        <input type="hidden" name="song" value="@song["title"]" />
+                        <span>@song["title"] · @song["votes"]</span><button>Głosuj</button>
+                    </form></li>
+                }
+            </ol>
+        }
+        @if (Section == "guestbook")
+        {
+            @foreach (var entry in items) { <blockquote class="card"><p>@entry["message"]</p><cite>@entry["author_name"]</cite></blockquote> }
+        }
+        @if (Section is "gallery" or "slideshow")
+        {
+            <a class="button secondary" href="@(Section == "gallery" ? "/slideshow" : "/gallery")">@(Section == "gallery" ? "Pokaz slajdów" : "Powrót do galerii")</a>
+            <a class="button" href="/upload">Dodaj zdjęcia</a>
+            @if (!items.Any()) { <p>Galeria czeka na pierwsze zatwierdzone zdjęcia.</p> }
+            <div class="@(Section == "gallery" ? "media-grid" : "slides")">
+            @foreach (var media in items)
+            {
+                var url = "/guest/media/" + Supabase.Text(media["id"]);
+                <figure class="card">
+                    @if (Supabase.Text(media["file_type"]).StartsWith("video/", StringComparison.Ordinal))
+                    { <video src="@url" preload="metadata" controls></video> }
+                    else { <img src="@url" alt="@media["caption"]" loading="lazy" /> }
+                    <figcaption>@media["caption"] @media["author_name"]</figcaption>
+                </figure>
+            }
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [CascadingParameter] private HttpContext Context { get; set; } = default!;
+    [SupplyParameterFromQuery(Name = "q")] public string? Query { get; set; }
+    [SupplyParameterFromQuery] public string? Access { get; set; }
+    [SupplyParameterFromQuery] public string? Error { get; set; }
+    [SupplyParameterFromQuery] public bool Saved { get; set; }
+    private Snapshot? snapshot;
+    private bool allowed;
+    private string? status;
+    private IEnumerable<JsonObject> items = [];
+    private string Section => new Uri(Navigation.Uri).AbsolutePath.Trim('/').ToLowerInvariant();
+    private string Title => Section switch {
+        "rsvp" => "Potwierdź obecność", "music" => "Muzyka", "guestbook" => "Księga gości", "upload" => "Dodaj zdjęcia",
+        "gallery" => "Galeria", "slideshow" => "Pokaz slajdów", _ => snapshot?.Data["theme"]?["coupleName"]?.ToString() ?? "Aleksandra i Paweł"
+    };
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            snapshot = await GuestService.ReadPublished(Database.Slug);
+            allowed = GuestService.CanView(Context, snapshot);
+            if (allowed && Section is "music" or "guestbook" or "gallery" or "slideshow")
+                items = await GuestService.List(snapshot, Section == "slideshow" ? "gallery" : Section);
+        }
+        catch (WeddingException error) { status = error.Message; }
+        catch (HttpRequestException) { status = "Nie udało się połączyć z bazą."; }
+    }
+    private static DateTimeOffset WarsawNow => TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Warsaw");
+    private DateOnly? Day => DateOnly.TryParseExact(Wedding("date"), "yyyy-MM-dd", out var date) ? date : null;
+    private bool WeddingToday => Day == DateOnly.FromDateTime(WarsawNow.Date);
+    private int DaysUntil => Day is { } date ? date.DayNumber - DateOnly.FromDateTime(WarsawNow.Date).DayNumber : 0;
+    private string FormattedDate => Day?.ToString("d MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("pl-PL")) ?? Wedding("date");
+    private string HeroClass => Supabase.Text(snapshot?.Data["theme"]?["coverStyle"]) switch
+    {
+        "classic" => "hero hero-classic", "minimal" => "hero hero-minimal", _ => "hero"
+    };
+    private string ThemeStyle
+    {
+        get
+        {
+            var accent = Supabase.Text(snapshot?.Data["theme"]?["accentColor"]);
+            if (!System.Text.RegularExpressions.Regex.IsMatch(accent, "^#[0-9A-Fa-f]{6}$"))
+                accent = Supabase.Text(snapshot?.Data["theme"]?["themeId"]) switch
+                {
+                    "rustic" => "#60482b", "white" => "#514b5d", "boho" => "#78473c", "green" => "#26543b", _ => "#214f40"
+                };
+            return "--green:" + accent;
+        }
+    }
+    private string Wedding(string key) => Supabase.Text(snapshot?.Data["wedding"]?[key]);
+    private static string Name(JsonObject guest) => guest["name"]?.ToString() ?? $"{guest["firstName"]} {guest["lastName"]}".Trim();
+    private IEnumerable<JsonObject> MatchingGuests() => Supabase.Rows(snapshot?.Data["guests"]).Where(g =>
+        (Name(g) + " " + g["group"] + " " + TableName(g)).Contains(Query!.Trim(), StringComparison.OrdinalIgnoreCase)).Take(12);
+    private string TableName(JsonObject guest)
+    {
+        var table = Supabase.Rows(snapshot?.Data["tables"]).FirstOrDefault(t => Supabase.Text(t["id"]) == Supabase.Text(guest["tableId"]));
+        return table is null ? "" : $"{table["name"]} stolik {table["number"]}";
+    }
+    private static string Position(JsonObject item) => $"left:{Percent(item["x"])}%;top:{Percent(item["y"])}%";
+    private static decimal Percent(JsonNode? value) => decimal.TryParse(value?.ToString(), System.Globalization.NumberStyles.Number,
+        System.Globalization.CultureInfo.InvariantCulture, out var number) ? Math.Clamp(decimal.Truncate(number), 0, 100) : 50;
+}

@@ -1,0 +1,11 @@
+@page "/logout"
+@attribute [Authorize]
+<PageTitle>Wylogowanie</PageTitle>
+<section class="container narrow">
+    <h1>Wylogowanie</h1>
+    <form method="post" action="/api/auth/logout">
+        <AntiforgeryToken />
+        <input type="hidden" name="unused" value="" />
+        <button>Wyloguj</button>
+    </form>
+</section>

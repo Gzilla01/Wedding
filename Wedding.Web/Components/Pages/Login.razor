@@ -1,0 +1,38 @@
+@page "/login"
+@page "/login/change-password"
+@inject NavigationManager Navigation
+
+<PageTitle>@(Changing ? "Zmiana hasła" : "Logowanie") | Nasze Wesele</PageTitle>
+<section class="container narrow">
+    <h1>@(Changing ? "Ustaw nowe hasło" : "Logowanie do panelu")</h1>
+    <div class="card">
+        @if (Error is not null)
+        {
+            <p class="error" role="alert">@(Error switch {
+                "configuration" => "Logowanie Supabase wymaga konfiguracji.",
+                "account" => "Nie udało się zmienić hasła tego konta.",
+                _ => Changing ? "Podaj dwa takie same hasła o długości co najmniej 8 znaków." : "Sprawdź login i hasło."
+            })</p>
+        }
+        <form method="post" action="@(Changing ? "/api/auth/change-password" : "/api/auth/login")">
+            <AntiforgeryToken />
+            @if (!Changing)
+            {
+                <label>Login <input name="email" autocomplete="username" required /></label>
+            }
+            <label>@(Changing ? "Nowe hasło" : "Hasło")
+                <input name="password" type="password" required autocomplete="@(Changing ? "new-password" : "current-password")" />
+            </label>
+            @if (Changing)
+            {
+                <label>Powtórz hasło <input name="confirmation" type="password" minlength="8" autocomplete="new-password" required /></label>
+            }
+            <button type="submit">@(Changing ? "Zapisz hasło" : "Zaloguj się")</button>
+        </form>
+    </div>
+</section>
+
+@code {
+    [SupplyParameterFromQuery] public string? Error { get; set; }
+    private bool Changing => Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith("login/change-password", StringComparison.Ordinal);
+}
