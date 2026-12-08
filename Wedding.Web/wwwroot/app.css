@@ -244,3 +244,4 @@ body:has(.admin) { background: #edf0ea; }
     .admin-desktop-menu { display: block; }
     .admin-mobile-menu { display: none; }
 }
+.import-notes { white-space: pre-line; }

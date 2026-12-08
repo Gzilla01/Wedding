@@ -54,6 +54,37 @@
                         {
                             <div class="inline"><label>Planowany budżet (PLN) <input type="number" step="0.01" min="0" @bind="budgetTarget" /></label>
                                 <button disabled="@busy" @onclick="SaveBudget">Zapisz limit</button></div>
+                            <details class="guest-data-tools">
+                                <summary>Import rejestru kosztów z Excela</summary>
+                                <div>
+                                    <label>Plik Excel z kartą „Rejestr kosztów” <InputFile OnChange="ReadBudgetImport" accept=".xlsx" disabled="@busy" /></label>
+                                </div>
+                                @if (budgetImport is not null)
+                                {
+                                    <div class="budget-import">
+                                        <p><strong>@budgetImport.Count pozycji</strong> · zaliczki @Money(budgetImport.Sum(row => row.Deposit ?? 0))</p>
+                                        <p>Kwota budżetu pochodzi z kosztu rzeczywistego, a gdy go brak, z kosztu planowanego. Zaznaczenie istniejącej pozycji pozwala zaktualizować jej kwotę. Wpłaty z arkusza nie są dodawane drugi raz.</p>
+                                        @foreach (var entry in budgetImport)
+                                        {
+                                            var matches = FindExpenses(entry).ToList();
+                                            <div class="record">
+                                                <label class="check">
+                                                    <input type="checkbox" checked="@selectedBudgetRows.Contains(entry.Label)" disabled="@(matches.Count > 1 || busy)"
+                                                           @onchange="e => SelectBudgetRow(entry.Label, e.Value)" />
+                                                    @entry.Label
+                                                </label>
+                                                <div>
+                                                    <p>@Money(entry.Amount) · zaliczka @Money(entry.Deposit ?? 0)</p>
+                                                    @if (matches.Count == 1) { <p>W panelu: @Money(Number(matches[0]["amount"])) · zapłacono @Money(Number(matches[0]["paidAmount"]))</p> }
+                                                    else if (matches.Count > 1) { <p>Kilka dopasowań. Wymaga ręcznego porównania.</p> }
+                                                    else { <p>Nowa pozycja</p> }
+                                                </div>
+                                            </div>
+                                        }
+                                        <button type="button" disabled="@(busy || selectedBudgetRows.Count == 0)" @onclick="SaveBudgetImport">Zapisz wybrane pozycje (@selectedBudgetRows.Count)</button>
+                                    </div>
+                                }
+                            </details>
                         }
                     }
                     @if (section == "accounts")
@@ -244,7 +275,19 @@
                                             @if (section == "guests" && Supabase.Text(row["group"]) is { Length: > 0 } group) { <span>@group</span> }
                                             @if (row["status"] is not null) { <span class="tag">@Option(Supabase.Text(row["status"]))</span> }
                                         </div>
-                                        @if (section == "planning.expenses") { <p>@Money(Number(row["amount"])) · zapłacono @Money(Number(row["paidAmount"]))</p> }
+                                        @if (section == "planning.expenses")
+                                        {
+                                            <p>@Money(Number(row["amount"])) · zapłacono @Money(Number(row["paidAmount"]))</p>
+                                            @if (row["costRegister"] is JsonObject source)
+                                            {
+                                                <details>
+                                                    <summary>Dane z rejestru kosztów</summary>
+                                                    <p>Plan: @ImportedMoney(source["planned"]) · Koszt rzeczywisty: @ImportedMoney(source["actual"]) · Zaliczka: @ImportedMoney(source["deposit"])</p>
+                                                    @if (Supabase.Text(source["status"]) is { Length: > 0 } sourceStatus) { <p>@sourceStatus</p> }
+                                                    <p class="import-notes">@source["notes"]</p>
+                                                </details>
+                                            }
+                                        }
                                         @if (section == "qrInvites" && row["active"]?.GetValue<bool>() == true)
                                         { <a href="@("/admin/qr/" + Uri.EscapeDataString(id))">QR PNG</a> <a href="@("/admin/qr/" + Uri.EscapeDataString(id) + "?format=svg")">QR SVG</a> }
                                     </div>
@@ -308,6 +351,8 @@
     private bool busy;
     private bool interactive;
     private decimal budgetTarget;
+    private IReadOnlyList<BudgetImportRow>? budgetImport;
+    private readonly HashSet<string> selectedBudgetRows = [];
     private bool? published;
     private bool publicationChoice;
     private string accountName = "", accountEmail = "", accountPassword = "", currentUser = "";
@@ -598,6 +643,62 @@
             list[index]!["y"] = Math.Clamp(Math.Round(point[1]), 0, 100);
         });
     }
+    private IEnumerable<JsonObject> FindExpenses(BudgetImportRow row) =>
+        Rows("planning.expenses").Where(expense => BudgetImport.Key(Supabase.Text(expense["label"])) == BudgetImport.Key(row.Label));
+
+    private void SelectBudgetRow(string label, object? value)
+    {
+        if (value is true) selectedBudgetRows.Add(label); else selectedBudgetRows.Remove(label);
+    }
+
+    private async Task ReadBudgetImport(InputFileChangeEventArgs args)
+    {
+        if (busy) return;
+        budgetImport = null;
+        selectedBudgetRows.Clear();
+        await Run(async () =>
+        {
+            try
+            {
+                await using var stream = args.File.OpenReadStream(8 * 1024 * 1024);
+                budgetImport = await BudgetImport.Read(stream);
+                foreach (var row in budgetImport.Where(row => !FindExpenses(row).Any()))
+                    selectedBudgetRows.Add(row.Label);
+            }
+            catch (Exception problem) when (problem is IOException or InvalidDataException or ArgumentException or
+                DocumentFormat.OpenXml.Packaging.OpenXmlPackageException)
+            {
+                throw new WeddingException("Nie udało się odczytać Excela. Wybierz poprawny plik .xlsx.");
+            }
+        });
+    }
+
+    private async Task SaveBudgetImport()
+    {
+        var selected = budgetImport?.Where(row => selectedBudgetRows.Contains(row.Label)).ToList() ?? [];
+        if (selected.Count == 0) return;
+        if (await Commit(data =>
+        {
+            var expenses = ArrayAt(data, "planning.expenses");
+            foreach (var row in selected)
+            {
+                var matches = Supabase.Rows(expenses).Where(expense =>
+                    BudgetImport.Key(Supabase.Text(expense["label"])) == BudgetImport.Key(row.Label)).ToList();
+                if (matches.Count > 1) throw new WeddingException($"Pozycja „{row.Label}” wymaga ręcznego porównania.");
+                var expense = matches.SingleOrDefault() ?? new JsonObject();
+                BudgetImport.Apply(expense, row, matches.Count == 1);
+                if (matches.Count == 0) expenses.Add(expense);
+            }
+        }))
+        {
+            budgetImport = null;
+            selectedBudgetRows.Clear();
+            message = $"Zapisano pozycje z rejestru kosztów: {selected.Count}.";
+        }
+    }
+
+    private static string ImportedMoney(JsonNode? value) => value is null ? "brak danych" : Money(Number(value));
+
     private async Task ImportGuests(InputFileChangeEventArgs args)
     {
         IReadOnlyList<JsonObject> guests;
