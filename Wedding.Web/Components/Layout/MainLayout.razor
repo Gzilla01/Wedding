@@ -1,10 +1,19 @@
 @inherits LayoutComponentBase
+@inject NavigationManager Navigation
 
-<header class="site-header">
-    <a class="brand" href="/">Aleksandra <span>&amp;</span> Paweł</a>
-    <nav aria-label="Nawigacja główna">
-        <a href="/rsvp">RSVP</a><a href="/gallery">Galeria</a><a href="/admin">Panel</a>
-    </nav>
-</header>
-<main id="main">@Body</main>
-<footer><a href="/">Aleksandra i Paweł · 2028</a></footer>
+<a class="skip-link" href="@(new Uri(Navigation.Uri).PathAndQuery + "#main")" data-enhance-nav="false">Przejdź do treści</a>
+<div class="site">
+    <header class="site-header">
+        <a class="brand" href="/">Aleksandra <span>&amp;</span> Paweł</a>
+        <nav class="site-nav" aria-label="Nawigacja główna">
+            <NavLink href="/rsvp" Match="NavLinkMatch.All">Potwierdź obecność</NavLink>
+            <NavLink href="/gallery" Match="NavLinkMatch.All">Galeria</NavLink>
+            <NavLink href="/admin" Match="NavLinkMatch.All">Panel</NavLink>
+        </nav>
+    </header>
+    <main id="main" tabindex="-1">@Body</main>
+    <footer class="site-footer">
+        <a class="brand" href="/">Aleksandra <span>&amp;</span> Paweł</a>
+        <a href="/#faq">Kontakt i pytania</a>
+    </footer>
+</div>

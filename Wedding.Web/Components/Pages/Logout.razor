@@ -2,8 +2,8 @@
 @attribute [Authorize]
 <PageTitle>Wylogowanie</PageTitle>
 <section class="container narrow">
-    <h1>Wylogowanie</h1>
-    <form method="post" action="/api/auth/logout">
+    <PageIntro Title="Wylogowanie" BackHref="/admin" BackLabel="Wróć do panelu" />
+    <form class="form-surface" method="post" action="/api/auth/logout">
         <AntiforgeryToken />
         <input type="hidden" name="unused" value="" />
         <button>Wyloguj</button>

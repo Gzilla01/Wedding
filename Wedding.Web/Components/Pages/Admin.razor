@@ -13,29 +13,20 @@
         <h1>Panel weselny</h1>
         <div class="admin-account">@if (currentUser != "emergency") { <a href="/login/change-password">Zmień hasło</a> }<a class="button secondary" href="/logout">Wyloguj</a></div>
     </div>
-    @if (message is not null) { <p class="success" role="status">@message</p> }
-    @if (error is not null) { <p class="error" role="alert">@error</p> }
+    <Notice Message="@message" />
+    <Notice Message="@error" IsError="true" />
     @if (snapshot is null)
     {
-        @if (error is null) { <p>Wczytywanie danych…</p> }
+        @if (error is null) { <p class="admin-connecting" role="status">Wczytywanie danych…</p> }
     }
     else
     {
         <div class="admin-layout">
-            <nav class="admin-nav" aria-label="Moduły panelu">
-                @foreach (var group in NavigationGroups)
-                {
-                    <details class="admin-nav-group" open="@(group.Modules.Any(module => module.Key == section))">
-                        <summary>@group.Label</summary>
-                        @foreach (var module in group.Modules)
-                        {
-                            var active = module.Key == section;
-                            <a class="@(active ? "active" : null)" aria-current="@(active ? "page" : null)"
-                               href="@ModuleLink(module.Key)">@module.Label</a>
-                        }
-                    </details>
-                }
-            </nav>
+            <div class="admin-desktop-menu">@ModuleNavigation</div>
+            <details class="admin-mobile-menu">
+                <summary>Moduły <span>@ActiveModuleLabel</span></summary>
+                @ModuleNavigation
+            </details>
             <div>
                 @if (section != "dashboard" && !interactive)
                 {
@@ -68,7 +59,7 @@
                     @if (section == "accounts")
                     {
                         <h2>Konta</h2>
-                        <form @onsubmit="CreateAccount" @onsubmit:preventDefault>
+                        <form class="admin-form" @onsubmit="CreateAccount" @onsubmit:preventDefault>
                             <label>Imię <input @bind="accountName" required minlength="2" maxlength="80" /></label>
                             <label>E-mail <input @bind="accountEmail" required type="email" /></label>
                             <label>Hasło startowe <input @bind="accountPassword" type="password" minlength="8" required autocomplete="new-password" /></label>
@@ -132,7 +123,7 @@
                     @if (section == "rsvpInbox")
                     {
                         <h2>Odpowiedzi RSVP</h2>
-                        @if (replies.Count == 0) { <p>Brak odpowiedzi do wyświetlenia.</p> }
+                        @if (replies.Count == 0) { <p class="empty-state">Nie ma jeszcze odpowiedzi RSVP.</p> }
                         @foreach (var reply in replies)
                         {
                             <div class="record">
@@ -145,7 +136,7 @@
                     @if (section == "moderation")
                     {
                         <h2>Moderacja</h2>
-                        @if (!moderation.Any()) { <p>Brak wpisów do moderacji.</p> }
+                        @if (!moderation.Any()) { <p class="empty-state">Nie ma wpisów do moderacji.</p> }
                         @foreach (var row in moderation)
                         {
                             <div class="record">
@@ -160,17 +151,22 @@
                         @if (section != "planning.expenses") { <h2>@editor.Label</h2> }
                         @if (!editor.Single)
                         {
-                            <div class="inline">
-                                <button disabled="@busy" @onclick="Add">Dodaj</button>
-                                <label>Filtr <input @bind="filter" @bind:event="oninput" /></label>
-                                @if (section == "guests")
-                                {
-                                    <a class="button secondary" href="/admin/export/guests.csv">Eksport CSV</a>
-                                    <a class="button secondary" href="@("/admin/export/guests.csv?q=" + Uri.EscapeDataString(filter.Trim()))">Eksport widocznych</a>
-                                    <a class="button secondary" href="/admin/export/guests.xlsx">Eksport Excel</a>
-                                    <label>Import CSV lub Excel <InputFile OnChange="ImportGuests" accept=".csv,.xlsx" /></label>
-                                }
+                            <div class="admin-toolbar">
+                                <label class="filter-field">@(section == "guests" ? "Szukaj gościa" : "Filtruj pozycje") <input type="search" @bind="filter" @bind:event="oninput" /></label>
+                                <button disabled="@busy" @onclick="Add">@(section == "guests" ? "Dodaj gościa" : "Dodaj pozycję")</button>
                             </div>
+                            @if (section == "guests")
+                            {
+                                <details class="guest-data-tools">
+                                    <summary>Import i eksport listy</summary>
+                                    <div class="inline">
+                                        <a class="button secondary" href="/admin/export/guests.csv">Eksport CSV</a>
+                                        <a class="button secondary" href="@("/admin/export/guests.csv?q=" + Uri.EscapeDataString(filter.Trim()))">Eksport widocznych</a>
+                                        <a class="button secondary" href="/admin/export/guests.xlsx">Eksport Excel</a>
+                                    </div>
+                                    <div><label>Import CSV lub Excel <InputFile OnChange="ImportGuests" accept=".csv,.xlsx" /></label></div>
+                                </details>
+                            }
                         }
                         @if (section == "guests" && selectedGuests.Count > 0)
                         {
@@ -184,6 +180,7 @@
                         @if (edit is not null)
                         {
                             <form class="editor" @onsubmit="SaveEdit" @onsubmit:preventDefault>
+                                @if (!editor.Single) { <h3 class="editor-heading">@(Rows(section).Any(row => Supabase.Text(row["id"]) == Supabase.Text(edit["id"])) ? "Edytuj pozycję" : "Nowa pozycja")</h3> }
                                 @foreach (var field in editor.Fields)
                                 {
                                     <label class="@(field.Type == "checkbox" ? "check" : "")" @key="field.Key">
@@ -220,14 +217,19 @@
                                         }
                                     </label>
                                 }
-                                <div class="inline"><button disabled="@busy">Zapisz</button>
+                                <div class="inline editor-actions"><button disabled="@busy">Zapisz</button>
                                     @if (!editor.Single) { <button class="secondary" type="button" @onclick="() => edit = null">Anuluj</button> }
                                 </div>
                             </form>
                         }
                         @if (!editor.Single)
                         {
-                            @foreach (var row in Rows(section).Where(r => string.IsNullOrWhiteSpace(filter) || r.ToJsonString().Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)))
+                            var visibleRows = Rows(section).Where(r => string.IsNullOrWhiteSpace(filter) || r.ToJsonString().Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+                            @if (visibleRows.Count == 0 && edit is null)
+                            {
+                                <p class="empty-state">@(string.IsNullOrWhiteSpace(filter) ? "Lista jest pusta. Dodaj pierwszą pozycję." : "Brak wyników. Zmień wpisaną frazę.")</p>
+                            }
+                            @foreach (var row in visibleRows)
                             {
                                 var id = Supabase.Text(row["id"]);
                                 <div class="record" @key="row">
@@ -238,7 +240,10 @@
                                                 @onchange="args => SelectGuest(id, args.Value)" /> @Label(row)</label>
                                         }
                                         else { <strong>@Label(row)</strong> }
-                                        @if (row["status"] is not null) { <span class="tag">@Option(Supabase.Text(row["status"]))</span> }
+                                        <div class="record-meta">
+                                            @if (section == "guests" && Supabase.Text(row["group"]) is { Length: > 0 } group) { <span>@group</span> }
+                                            @if (row["status"] is not null) { <span class="tag">@Option(Supabase.Text(row["status"]))</span> }
+                                        </div>
                                         @if (section == "planning.expenses") { <p>@Money(Number(row["amount"])) · zapłacono @Money(Number(row["paidAmount"]))</p> }
                                         @if (section == "qrInvites" && row["active"]?.GetValue<bool>() == true)
                                         { <a href="@("/admin/qr/" + Uri.EscapeDataString(id))">QR PNG</a> <a href="@("/admin/qr/" + Uri.EscapeDataString(id) + "?format=svg")">QR SVG</a> }
@@ -247,7 +252,7 @@
                                         <button class="secondary" disabled="@busy" @onclick="() => Begin(row)">Edytuj</button>
                                         @if (deleteId == id)
                                         {
-                                            <button class="danger" disabled="@busy" @onclick="() => Delete(id)">Potwierdź</button>
+                                            <button class="danger" disabled="@busy" @onclick="() => Delete(id)">Potwierdź usunięcie</button>
                                             <button class="secondary" @onclick="() => deleteId = null">Anuluj</button>
                                         }
                                         else { <button class="danger" @onclick="() => deleteId = id">Usuń</button> }
@@ -276,6 +281,21 @@
             ("theme", "Motyw i dostęp"), ("publication", "Publikacja")]),
         ("Ustawienia", [("accounts", "Konta")])
     ];
+    private RenderFragment ModuleNavigation => @<nav class="admin-nav" aria-label="Moduły panelu">
+                @foreach (var group in NavigationGroups)
+                {
+                    <details class="admin-nav-group" open="@(group.Modules.Any(module => module.Key == section))">
+                        <summary>@group.Label</summary>
+                        @foreach (var module in group.Modules)
+                        {
+                            var active = module.Key == section;
+                            <a class="@(active ? "active" : null)" aria-current="@(active ? "page" : null)"
+                               href="@ModuleLink(module.Key)">@module.Label</a>
+                        }
+                    </details>
+                }
+            </nav>;
+    private string ActiveModuleLabel => NavigationGroups.SelectMany(group => group.Modules).First(module => module.Key == section).Label;
     private static string ModuleLink(string key) => key == "dashboard" ? "/admin" : "/admin?module=" + key;
 
     private Snapshot? snapshot;

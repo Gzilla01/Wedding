@@ -3,9 +3,9 @@
 @inject NavigationManager Navigation
 
 <PageTitle>@(Changing ? "Zmiana hasła" : "Logowanie") | Nasze Wesele</PageTitle>
-<section class="container narrow">
-    <h1>@(Changing ? "Ustaw nowe hasło" : "Logowanie do panelu")</h1>
-    <div class="card">
+<section class="container narrow guest-page">
+    <PageIntro Title="@(Changing ? "Ustaw nowe hasło" : "Logowanie do panelu")" BackHref="/" />
+    <div class="form-surface">
         @if (Error is not null)
         {
             <p class="error" role="alert">@(Error switch {
@@ -18,7 +18,7 @@
             <AntiforgeryToken />
             @if (!Changing)
             {
-                <label>Login <input name="email" autocomplete="username" required /></label>
+                <label>Login <input name="email" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
             }
             <label>@(Changing ? "Nowe hasło" : "Hasło")
                 <input name="password" type="password" required autocomplete="@(Changing ? "new-password" : "current-password")" />

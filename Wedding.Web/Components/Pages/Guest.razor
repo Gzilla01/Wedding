@@ -12,17 +12,18 @@
 <PageTitle>@Title | Aleksandra i Paweł</PageTitle>
 @if (snapshot is null)
 {
-    <section class="container narrow"><h1>@Title</h1><p role="status">@status</p></section>
+    <section class="container narrow guest-page"><PageIntro Title="@Title" BackHref="@(Section == "" ? null : "/")" /><Notice Message="@status" IsError="true" /></section>
 }
 else if (!allowed)
 {
-    <section class="hero">
-        <div class="hero-panel">
+    <section class="invite-cover invite-locked">
+        <div class="invite-copy">
             <h1>@Title</h1>
             <form method="post" action="/guest/access">
                 <AntiforgeryToken />
                 <input type="hidden" name="next" value="@Section" />
-                <label>Kod z zaproszenia <input name="code" autocomplete="one-time-code" required /></label>
+                <label>Kod z zaproszenia <input name="code" autocomplete="one-time-code" spellcheck="false" aria-describedby="code-hint" required /></label>
+                <small id="code-hint">Wpisz kod podany na zaproszeniu.</small>
                 @if (Access is not null) { <p class="error" role="alert">Nie udało się otworzyć strony. Sprawdź kod wesela.</p> }
                 <button>Wejdź na stronę</button>
             </form>
@@ -32,18 +33,22 @@ else if (!allowed)
 else if (Section == "")
 {
     <section class="@HeroClass" style="@ThemeStyle">
-        <div class="hero-panel">
-            <p>@FormattedDate</p>
-            @if (DaysUntil > 0) { <p>Do wesela pozostało @DaysUntil dni.</p> }
+        <div class="invite-copy">
+            <time class="invite-date" datetime="@Wedding("date")">@FormattedDate</time>
             <h1>@Title</h1>
-            <p>@Wedding("welcomeText")</p>
+            <p class="invite-message">@Wedding("welcomeText")</p>
             <a class="button" href="/rsvp">Potwierdź obecność</a>
+            @if (DaysUntil > 0) { <p class="invite-countdown">Do wesela pozostało @DaysUntil dni.</p> }
         </div>
+        <picture class="invite-image">
+            <source media="(max-width: 640px)" srcset="/wedding-editorial-small.webp" />
+            <img src="/wedding-editorial.webp" alt="" width="1440" height="960" fetchpriority="high" />
+        </picture>
     </section>
-    <div class="container" style="@ThemeStyle">
-        <div class="quick-links">
-            <a href="#harmonogram">Harmonogram</a><a href="#miejsce">Moje miejsce</a><a href="/upload">Dodaj zdjęcia</a><a href="/music">Muzyka</a><a href="/guestbook">Księga gości</a><a href="#faq">FAQ</a>
-        </div>
+    <div class="container guest-information" style="@ThemeStyle">
+        <nav class="quick-links" aria-label="Informacje dla gości">
+            <a href="#harmonogram">Harmonogram</a><a href="#miejsce">Moje miejsce</a><a href="/upload">Dodaj zdjęcia</a><a href="/music">Muzyka</a><a href="/guestbook">Księga gości</a><a href="#faq">Pytania i kontakt</a>
+        </nav>
         @if (WeddingToday)
         {
             var ordered = Supabase.Rows(snapshot.Data["schedule"]).OrderBy(item => Supabase.Text(item["time"])).ToList();
@@ -57,28 +62,46 @@ else if (Section == "")
         }
         <section class="card" id="lokalizacje">
             <h2>Ceremonia i przyjęcie</h2>
-            <p>@Wedding("ceremonyTime") @Wedding("ceremonyAddress")</p><p>@Wedding("venueAddress")</p>
-            <p>@Wedding("transportInfo")</p>
-            @foreach (var key in new[] { "ceremonyAddress", "venueAddress" })
-            {
-                var address = Wedding(key);
-                if (address != "") { <p><a href="@("https://www.google.com/maps/search/?api=1&query=" + Uri.EscapeDataString(address))">@address — mapa</a></p> }
-            }
+            <div class="venue-grid">
+                @foreach (var entry in new[] { (Label: "Ceremonia", Key: "ceremonyAddress"), (Label: "Przyjęcie", Key: "venueAddress") })
+                {
+                    var address = Wedding(entry.Key);
+                    <div class="venue">
+                        <h3>@entry.Label</h3>
+                        @if (entry.Key == "ceremonyAddress" && Wedding("ceremonyTime") is { Length: > 0 } time) { <p>Godzina @time</p> }
+                        @if (address.Length > 0)
+                        {
+                            <p>@address</p>
+                            <a href="@("https://www.google.com/maps/search/?api=1&query=" + Uri.EscapeDataString(address))">Pokaż na mapie <span class="sr-only">@entry.Label</span></a>
+                        }
+                        else { <p class="muted">Adres pojawi się bliżej wesela.</p> }
+                    </div>
+                }
+            </div>
+            @if (Wedding("transportInfo") is { Length: > 0 } transport) { <p>@transport</p> }
         </section>
         <section class="card" id="harmonogram"><h2>Plan dnia</h2>
-            @foreach (var item in Supabase.Rows(snapshot.Data["schedule"]))
+            @if (Supabase.Rows(snapshot.Data["schedule"]).Any())
             {
-                <p><strong>@item["time"]</strong> @item["title"] · @item["place"]</p>
+                <ol class="timeline">
+                    @foreach (var item in Supabase.Rows(snapshot.Data["schedule"]))
+                    {
+                        <li><time>@item["time"]</time><div><strong>@item["title"]</strong><p>@item["place"]</p></div></li>
+                    }
+                </ol>
             }
+            else { <p class="muted">Harmonogram podamy bliżej wesela.</p> }
         </section>
         <section class="card" id="miejsce"><h2>Znajdź swój stolik</h2>
-            <form method="get" action="/#miejsce">
+            <form method="get" action="/#miejsce" class="seat-search">
                 <label>Imię, nazwisko lub stolik <input name="q" value="@Query" minlength="2" required /></label>
                 <button>Szukaj</button>
             </form>
             @if (Query?.Trim().Length >= 2)
             {
-                @foreach (var guest in MatchingGuests())
+                var matches = MatchingGuests().ToList();
+                @if (matches.Count == 0) { <p class="empty-state" role="status">Brak wyników. Spróbuj wpisać samo nazwisko albo numer stolika.</p> }
+                @foreach (var guest in matches)
                 {
                     var table = Supabase.Rows(snapshot.Data["tables"]).FirstOrDefault(t => Supabase.Text(t["id"]) == Supabase.Text(guest["tableId"]));
                     <details class="guest-place"><summary><strong>@Name(guest)</strong> · @(table?["name"]?.ToString() ?? "Bez stolika") · miejsce @guest["seat"]</summary>
@@ -93,7 +116,8 @@ else if (Section == "")
                     </details>
                 }
             }
-            @if (snapshot.Data["theme"]?["showWholeRoomToGuests"]?.GetValue<bool>() != false)
+            @if (snapshot.Data["theme"]?["showWholeRoomToGuests"]?.GetValue<bool>() != false &&
+                 (Supabase.Rows(snapshot.Data["tables"]).Any() || Supabase.Rows(snapshot.Data["roomElements"]).Any()))
             {
                 <div class="room" aria-label="Mapa stołów">
                     @foreach (var item in Supabase.Rows(snapshot.Data["roomElements"]))
@@ -108,7 +132,9 @@ else if (Section == "")
             }
         </section>
         <section class="card" id="faq"><h2>Najczęstsze pytania</h2>
-            @foreach (var item in Supabase.Rows(snapshot.Data["faqItems"]).Where(item => item["active"]?.GetValue<bool>() == true))
+            @{ var questions = Supabase.Rows(snapshot.Data["faqItems"]).Where(item => item["active"]?.GetValue<bool>() == true).ToArray(); }
+            @if (questions.Length == 0) { <p class="muted">Dodatkowe informacje pojawią się bliżej wesela.</p> }
+            @foreach (var item in questions)
             {
                 <details><summary>@item["question"]</summary><p>@item["answer"]</p></details>
             }
@@ -118,11 +144,10 @@ else if (Section == "")
 }
 else
 {
-    <section class="container narrow">
-        <h1>@Title</h1>
-        @if (Saved) { <p class="success" role="status">Dziękujemy. Odpowiedź została zapisana.</p> }
-        @if (Error is not null) { <p class="error" role="alert">@Error</p> }
-        @if (status is not null) { <p class="error" role="alert">@status</p> }
+    <section class="container guest-page @(Section is "gallery" or "slideshow" ? "gallery-page" : "narrow")">
+        <PageIntro Title="@Title" Description="@Description" BackHref="/" />
+        <Notice Message="@(Saved ? SuccessMessage : null)" />
+        <Notice Message="@(Error ?? status)" IsError="true" />
         @if (Section is "rsvp" or "upload" or "guestbook" or "music")
         {
             @if (Section == "rsvp" && snapshot.Data["theme"]?["publicRsvp"]?.GetValue<bool>() == false)
@@ -131,24 +156,33 @@ else
             }
             else
             {
-                <form class="card" method="post" action="@("/guest/" + Section)" enctype="@(Section == "upload" ? "multipart/form-data" : "application/x-www-form-urlencoded")">
+                <form class="form-surface" method="post" action="@("/guest/" + Section)" enctype="@(Section == "upload" ? "multipart/form-data" : "application/x-www-form-urlencoded")">
                     <AntiforgeryToken />
                     @if (Section is "rsvp" or "guestbook")
                     {
-                        <label>Imię i nazwisko <input name="name" required minlength="2" maxlength="@(Section == "rsvp" ? 120 : 100)" /></label>
+                        <label>Imię i nazwisko <input name="name" autocomplete="name" required minlength="2" maxlength="@(Section == "rsvp" ? 120 : 100)" /></label>
                     }
                     @if (Section == "rsvp")
                     {
-                        <label>Czy będziesz z nami? <select name="attending" required><option value="yes">Tak</option><option value="no">Nie</option></select></label>
-                        <label>Osoba towarzysząca <input name="companion" maxlength="120" /></label>
-                        <label>Dieta <input name="diet" maxlength="240" /></label>
-                        <label>Alergie <input name="allergies" maxlength="240" /></label>
-                        <label class="check"><input type="checkbox" name="accommodation" /> Potrzebuję noclegu</label>
-                        <label class="check"><input type="checkbox" name="transport" /> Potrzebuję transportu</label>
+                        <fieldset class="attendance">
+                            <legend>Czy będziesz z nami?</legend>
+                            <label class="choice"><input type="radio" name="attending" value="yes" required /> Tak, będę</label>
+                            <label class="choice"><input type="radio" name="attending" value="no" required /> Nie mogę przyjść</label>
+                        </fieldset>
+                        <fieldset class="guest-options">
+                            <legend>Dodatkowe informacje <small>(opcjonalne)</small></legend>
+                            <label>Osoba towarzysząca <input name="companion" maxlength="120" /></label>
+                            <div class="form-columns">
+                                <label>Preferencje żywieniowe <input name="diet" maxlength="240" /></label>
+                                <label>Alergie <input name="allergies" maxlength="240" /></label>
+                            </div>
+                            <label class="check"><input type="checkbox" name="accommodation" /> Potrzebuję noclegu</label>
+                            <label class="check"><input type="checkbox" name="transport" /> Potrzebuję transportu</label>
+                        </fieldset>
                     }
                     @if (Section is "rsvp" or "guestbook")
                     {
-                        <label>Wiadomość <textarea name="message" maxlength="@(Section == "rsvp" ? 800 : 2000)" required="@(Section == "guestbook")"></textarea></label>
+                        <label>Wiadomość @(Section == "rsvp" ? "(opcjonalnie)" : "") <textarea name="message" maxlength="@(Section == "rsvp" ? 800 : 2000)" required="@(Section == "guestbook")"></textarea></label>
                     }
                     @if (Section == "music")
                     {
@@ -160,39 +194,43 @@ else
                         <label>Opis <input name="caption" maxlength="240" /></label>
                         <label>Zdjęcia lub filmy <input name="files" type="file" accept="image/*,video/mp4,video/quicktime" multiple required /></label>
                     }
-                    <button type="submit">@(Section == "music" ? "Dodaj utwór lub oddaj głos" : "Wyślij")</button>
+                    <button type="submit">@(Section switch { "music" => "Dodaj utwór lub oddaj głos", "rsvp" => "Zapisz odpowiedź", "upload" => "Wyślij pliki", _ => "Wyślij wpis" })</button>
                 </form>
             }
         }
         @if (Section == "music")
         {
-            <ol>
+            <h2>Propozycje gości</h2>
+            @if (!items.Any()) { <p class="empty-state">Nie ma jeszcze propozycji. Dodaj pierwszy utwór.</p> }
+            <ol class="song-list">
                 @foreach (var song in items)
                 {
                     <li><form method="post" action="/guest/music" class="inline"><AntiforgeryToken />
                         <input type="hidden" name="song" value="@song["title"]" />
-                        <span>@song["title"] · @song["votes"]</span><button>Głosuj</button>
+                        <span>@song["title"] · @song["votes"]</span><button class="secondary" aria-label="@($"Głosuj na {song["title"]}")">Głosuj</button>
                     </form></li>
                 }
             </ol>
         }
         @if (Section == "guestbook")
         {
-            @foreach (var entry in items) { <blockquote class="card"><p>@entry["message"]</p><cite>@entry["author_name"]</cite></blockquote> }
+            <h2>Wpisy gości</h2>
+            @if (!items.Any()) { <p class="empty-state">Pierwsze wpisy pojawią się po zatwierdzeniu.</p> }
+            @foreach (var entry in items) { <blockquote class="guest-note"><p>@entry["message"]</p><cite>@entry["author_name"]</cite></blockquote> }
         }
         @if (Section is "gallery" or "slideshow")
         {
-            <a class="button secondary" href="@(Section == "gallery" ? "/slideshow" : "/gallery")">@(Section == "gallery" ? "Pokaz slajdów" : "Powrót do galerii")</a>
-            <a class="button" href="/upload">Dodaj zdjęcia</a>
-            @if (!items.Any()) { <p>Galeria czeka na pierwsze zatwierdzone zdjęcia.</p> }
-            <div class="@(Section == "gallery" ? "media-grid" : "slides")">
+            <div class="inline gallery-actions"><a class="button secondary" href="@(Section == "gallery" ? "/slideshow" : "/gallery")">@(Section == "gallery" ? "Pokaz slajdów" : "Powrót do galerii")</a>
+            <a class="button" href="/upload">Dodaj zdjęcia</a></div>
+            @if (!items.Any()) { <p class="empty-state">Galeria czeka na pierwsze zatwierdzone zdjęcia.</p> }
+            <div class="@(Section == "gallery" ? "media-grid" : "slides")" tabindex="@(Section == "slideshow" && items.Any() ? "0" : null)" role="@(Section == "slideshow" && items.Any() ? "region" : null)" aria-label="@(Section == "slideshow" && items.Any() ? "Zdjęcia w pokazie slajdów" : null)">
             @foreach (var media in items)
             {
                 var url = "/guest/media/" + Supabase.Text(media["id"]);
-                <figure class="card">
+                <figure class="media-item">
                     @if (Supabase.Text(media["file_type"]).StartsWith("video/", StringComparison.Ordinal))
                     { <video src="@url" preload="metadata" controls></video> }
-                    else { <img src="@url" alt="@media["caption"]" loading="lazy" /> }
+                    else { <img src="@url" alt="@(media["caption"]?.ToString() is { Length: > 0 } caption ? caption : "Zdjęcie z wesela")" loading="lazy" /> }
                     <figcaption>@media["caption"] @media["author_name"]</figcaption>
                 </figure>
             }
@@ -216,6 +254,23 @@ else
         "rsvp" => "Potwierdź obecność", "music" => "Muzyka", "guestbook" => "Księga gości", "upload" => "Dodaj zdjęcia",
         "gallery" => "Galeria", "slideshow" => "Pokaz slajdów", _ => snapshot?.Data["theme"]?["coupleName"]?.ToString() ?? "Aleksandra i Paweł"
     };
+    private string? Description => Section switch
+    {
+        "rsvp" => "Daj nam znać, czy będziesz na weselu. Możesz też zgłosić potrzeby dotyczące posiłku, noclegu lub transportu.",
+        "music" => "Zaproponuj utwór albo zagłosuj na propozycję innego gościa.",
+        "guestbook" => "Zostaw życzenia lub krótką wiadomość dla pary młodej.",
+        "upload" => "Wybierz zdjęcia lub filmy, które chcesz przekazać parze młodej.",
+        _ => null
+    };
+    private string SuccessMessage => Section switch
+    {
+        "rsvp" => "Twoja odpowiedź została zapisana.",
+        "music" => "Twoja propozycja lub głos zostały zapisane.",
+        "guestbook" => "Twój wpis został zapisany i czeka na zatwierdzenie.",
+        "upload" => "Pliki zostały przesłane.",
+        _ => "Zmiany zapisano."
+    };
+
     protected override async Task OnParametersSetAsync()
     {
         try
@@ -235,7 +290,7 @@ else
     private string FormattedDate => Day?.ToString("d MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("pl-PL")) ?? Wedding("date");
     private string HeroClass => Supabase.Text(snapshot?.Data["theme"]?["coverStyle"]) switch
     {
-        "classic" => "hero hero-classic", "minimal" => "hero hero-minimal", _ => "hero"
+        "classic" => "invite-cover invite-classic", "minimal" => "invite-cover invite-minimal", _ => "invite-cover"
     };
     private string ThemeStyle
     {
@@ -247,7 +302,7 @@ else
                 {
                     "rustic" => "#60482b", "white" => "#514b5d", "boho" => "#78473c", "green" => "#26543b", _ => "#214f40"
                 };
-            return "--green:" + accent;
+            return "--event-accent:" + accent;
         }
     }
     private string Wedding(string key) => Supabase.Text(snapshot?.Data["wedding"]?[key]);

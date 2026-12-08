@@ -1,0 +1,18 @@
+<header class="page-intro">
+    @if (BackHref is not null)
+    {
+        <a class="back-link" href="@BackHref">@BackLabel</a>
+    }
+    <h1>@Title</h1>
+    @if (!string.IsNullOrWhiteSpace(Description))
+    {
+        <p>@Description</p>
+    }
+</header>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Description { get; set; }
+    [Parameter] public string? BackHref { get; set; }
+    [Parameter] public string BackLabel { get; set; } = "Strona główna";
+}
